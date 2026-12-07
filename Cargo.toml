@@ -1,0 +1,3 @@
+[workspace]
+members = ["part1", "game_core", "web_client"]
+resolver = "2"

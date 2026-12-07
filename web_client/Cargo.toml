@@ -1,0 +1,16 @@
+[package]
+name = "web_client"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+game_core = { path = "../game_core" }
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "CanvasRenderingContext2d", "Document", "Element", "Event", "EventTarget",
+    "HtmlAudioElement", "HtmlButtonElement", "HtmlCanvasElement", "KeyboardEvent", "Window"
+] }
