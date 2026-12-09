@@ -1,3 +1,5 @@
+//! Uses controlled board positions to test the rules without opening a browser.
+
 use game_core::{Board, Cell, H, Piece, PieceKind, Rot, W};
 
 #[test]
@@ -71,10 +73,12 @@ fn completing_two_rows_advances_score_and_compacts_rows() {
         active: Piece::spawn(PieceKind::O),
         ..Board::default()
     };
+    // Leave room for the square piece in the bottom two rows.
     for row in &mut board.cells[H - 2..] {
         row.fill(Cell::Solid(PieceKind::J));
         row[4..6].fill(Cell::Empty);
     }
+    // The marker above those rows should end up in the bottom row.
     board.cells[H - 3][0] = Cell::Solid(PieceKind::L);
     board.hard_drop();
     assert_eq!((board.lines_cleared, board.score), (2, 400));

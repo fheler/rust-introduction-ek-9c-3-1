@@ -4,15 +4,19 @@
 
 use rand::{rng, seq::SliceRandom};
 
+/// Number of columns in the board.
 pub const W: usize = 10;
+/// Number of visible rows in the board.
 pub const H: usize = 20;
 
+/// A board cell is empty or contains part of a locked piece.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cell {
     Empty,
     Solid(PieceKind),
 }
 
+/// The seven piece shapes. Each shape occupies four cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PieceKind {
     I,
@@ -24,6 +28,7 @@ pub enum PieceKind {
     L,
 }
 
+/// Orientation relative to the starting position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rot {
     R0,
@@ -33,6 +38,7 @@ pub enum Rot {
 }
 
 impl Rot {
+    /// Takes the current orientation and returns one clockwise quarter-turn.
     pub fn cw(self) -> Self {
         match self {
             Rot::R0 => Rot::R90,
@@ -41,6 +47,7 @@ impl Rot {
             Rot::R270 => Rot::R0,
         }
     }
+    /// Returns one counterclockwise quarter-turn by turning clockwise three times.
     pub fn ccw(self) -> Self {
         self.cw().cw().cw()
     }
@@ -56,7 +63,8 @@ pub struct Piece {
 }
 
 impl Piece {
-    /// Centers a new piece near the top, allowing it to start partly off-screen.
+    /// Takes a shape and returns a new unrotated piece near the top of the board.
+    /// It can start partly above the visible area.
     pub fn spawn(kind: PieceKind) -> Self {
         // Spawn near the top; x so that 4x4 fits centered-ish
         Self {
@@ -67,7 +75,7 @@ impl Piece {
         }
     }
 
-    /// Return the 4 blocks that make up this piece in board coords.
+    /// Borrows the piece and returns its four `(column, row)` coordinates on the board.
     pub fn blocks(&self) -> [(i32, i32); 4] {
         let offsets = match self.kind {
             PieceKind::I => [(0, 1), (1, 1), (2, 1), (3, 1)],
@@ -84,6 +92,7 @@ impl Piece {
         } else {
             self.rot
         };
+        // Rotate each local offset, then add the piece's board position.
         offsets.map(|(column, row)| {
             let (column, row) = match rotation {
                 Rot::R0 => (column, row),
@@ -99,9 +108,13 @@ impl Piece {
 /// All gameplay state, independent of the browser and its clock.
 #[derive(Debug, Clone)]
 pub struct Board {
+    /// Locked cells, indexed as `cells[row][column]`.
     pub cells: [[Cell; W]; H],
+    /// The piece currently controlled by the player.
     pub active: Piece,
+    /// Shapes left in the current shuffled bag.
     pub bag: Vec<PieceKind>,
+    /// The shape previewed for the next turn.
     pub next: PieceKind,
     pub score: u32,
     pub lines_cleared: u32,
@@ -109,6 +122,7 @@ pub struct Board {
 }
 
 impl Default for Board {
+    /// Returns an empty board with a shuffled first piece and next-piece preview.
     fn default() -> Self {
         let mut board = Self {
             cells: [[Cell::Empty; W]; H],
@@ -126,6 +140,7 @@ impl Default for Board {
 }
 
 impl Board {
+    /// Refills and shuffles the bag when the last shape has been drawn.
     fn refill_bag(&mut self) {
         // Each bag contains every tetromino exactly once.
         if self.bag.is_empty() {
@@ -142,11 +157,13 @@ impl Board {
         }
     }
 
+    /// Removes and returns the next shape. Refilling guarantees a nonempty bag.
     fn draw_from_bag(&mut self) -> PieceKind {
         self.refill_bag();
         self.bag.pop().unwrap()
     }
 
+    /// Moves the preview into play, draws a new preview and checks for game over.
     fn spawn_new_active(&mut self) {
         self.active = Piece::spawn(self.next);
         self.next = self.draw_from_bag();
@@ -156,7 +173,8 @@ impl Board {
         }
     }
 
-    /// Checks the walls, floor and occupied cells. Negative rows are legal at spawn.
+    /// Takes a borrowed candidate piece and returns true if any block hits a wall,
+    /// the floor or a locked cell. Negative rows are legal while spawning.
     pub fn collides(&self, piece: &Piece) -> bool {
         piece.blocks().into_iter().any(|(column, row)| {
             !(0..W as i32).contains(&column)
@@ -165,7 +183,8 @@ impl Board {
         })
     }
 
-    /// Moves horizontally if the destination is free.
+    /// Tries to move the active piece by `dx` columns (negative means left).
+    /// Updates the board in place if the new position is valid.
     pub fn move_side(&mut self, dx: i32) {
         if self.game_over {
             return;
@@ -179,7 +198,8 @@ impl Board {
         }
     }
 
-    /// Tries the clockwise rotation in place, then one cell left or right.
+    /// Changes the active piece in place if it can rotate clockwise.
+    /// Tries its current position first, then one cell left and one cell right.
     pub fn rotate_cw(&mut self) {
         if self.game_over {
             return;
@@ -197,7 +217,8 @@ impl Board {
         }
     }
 
-    /// Advances one row, or locks the piece if it cannot move.
+    /// Returns true if the active piece moved down one row.
+    /// Returns false if the piece locks or the game is already over.
     pub fn soft_drop(&mut self) -> bool {
         if self.game_over {
             return false;
@@ -215,7 +236,8 @@ impl Board {
         }
     }
 
-    /// Moves directly to the ghost position and locks the current piece.
+    /// Moves the active piece to the ghost position and locks it in place.
+    /// Returns no value because the board is updated directly.
     pub fn hard_drop(&mut self) {
         if self.game_over {
             return;
@@ -224,7 +246,8 @@ impl Board {
         self.lock_active();
     }
 
-    /// Finds the landing position using the same collision rules as a real drop.
+    /// Returns a copy of the active piece at its lowest valid position.
+    /// Borrows the board without changing it, so drawing the ghost has no side effects.
     pub fn ghost_piece(&self) -> Piece {
         let mut ghost = self.active;
         loop {
@@ -239,6 +262,7 @@ impl Board {
         }
     }
 
+    /// Writes the active blocks to the grid, updates the totals and spawns the next piece.
     fn lock_active(&mut self) {
         let blocks = self.active.blocks();
         // A piece still above the visible grid cannot be locked safely.
@@ -251,11 +275,13 @@ impl Board {
         }
         let cleared = self.clear_lines();
         self.lines_cleared += cleared;
+        // Clearing several rows in a single drop is worth more than clearing them separately.
         self.score += 100 * cleared * cleared;
         self.spawn_new_active();
     }
 
-    /// Compacts incomplete rows towards the floor, then empties the remaining top rows.
+    /// Moves incomplete rows towards the floor and returns the number of full rows removed.
+    /// The counter `write_row` ends at the number of rows to clear at the top.
     pub fn clear_lines(&mut self) -> u32 {
         let mut write_row = H;
         for read_row in (0..H).rev() {

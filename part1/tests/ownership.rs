@@ -1,3 +1,5 @@
+//! Shows what the caller can still read or change after each kind of argument.
+
 use rust_bootcamp_part1::*;
 
 #[test]

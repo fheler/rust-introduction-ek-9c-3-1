@@ -1,3 +1,5 @@
+//! Checks the additional exercises and boundary cases with known results.
+
 use rust_bootcamp_part1::*;
 
 #[test]

@@ -1,4 +1,5 @@
 //! Browser adapter for the native-testable game core.
+//! Trunk bundles this crate as WebAssembly. The rules live in `game_core`.
 #![cfg(target_arch = "wasm32")]
 
 use game_core::{Board, Cell, H, Piece, PieceKind, W};
@@ -9,6 +10,7 @@ use web_sys::{
     HtmlCanvasElement, KeyboardEvent, Window,
 };
 
+/// Actions shared by keyboard shortcuts and on-screen controls.
 #[derive(Clone, Copy)]
 enum Action {
     Left,
@@ -22,6 +24,7 @@ enum Action {
 }
 
 impl Action {
+    /// Maps the browser's key name to an action, or returns `None` for unused keys.
     fn from_key(key: &str) -> Option<Self> {
         Some(match key {
             "ArrowLeft" => Self::Left,
@@ -36,12 +39,14 @@ impl Action {
         })
     }
 
+    /// Returns true for actions that should repeat while the key is held.
     fn repeats(self) -> bool {
         matches!(self, Self::Left | Self::Right | Self::Down)
     }
 }
 
-/// Looks up a required HTML element, reporting a useful error if the page changed.
+/// Looks up an HTML element by `id` in `document`.
+/// Returns the element or an error that names the missing ID.
 fn element(document: &Document, id: &str) -> Result<Element, JsValue> {
     document
         .get_element_by_id(id)
@@ -49,6 +54,8 @@ fn element(document: &Document, id: &str) -> Result<Element, JsValue> {
 }
 
 /// Connects the canvas, keyboard and touch controls to one shared game instance.
+/// Called automatically when the WASM module starts. Returns a browser error
+/// if a required element, drawing context or event listener cannot be set up.
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
@@ -62,6 +69,7 @@ pub fn start() -> Result<(), JsValue> {
         .get_context("2d")?
         .ok_or_else(|| JsValue::from_str("Missing 2D context"))?
         .dyn_into::<CanvasRenderingContext2d>()?;
+    // Rc lets multiple callbacks share one App. RefCell checks mutable borrows at runtime.
     let app = Rc::new(RefCell::new(App::new(canvas, context, &document)?));
 
     let keyboard_app = Rc::clone(&app);
@@ -75,6 +83,7 @@ pub fn start() -> Result<(), JsValue> {
             return;
         }
         if let Some(action) = Action::from_key(&event.key()) {
+            // Prevent the page from scrolling when a key is used by the game.
             event.prevent_default();
             if !event.repeat() || action.repeats() {
                 keyboard_app.borrow_mut().act(action);
@@ -82,8 +91,9 @@ pub fn start() -> Result<(), JsValue> {
         }
     });
     document.add_event_listener_with_callback("keydown", keyboard.as_ref().unchecked_ref())?;
-    keyboard.forget(); // The document owns this event listener for the life of the page.
+    keyboard.forget(); // Keep the Rust callback alive for the lifetime of the page.
 
+    // Touch and mouse clicks call the same actions as the keyboard.
     for (id, action) in [
         ("left", Action::Left),
         ("right", Action::Right),
@@ -107,7 +117,9 @@ pub fn start() -> Result<(), JsValue> {
 
 type Frame = Closure<dyn FnMut(f64)>;
 
-/// Browser frames drive rendering. Elapsed time drives the independent gravity ticks.
+/// Schedules the animation loop on `window` for the shared `app`.
+/// Each callback redraws the board. Elapsed time determines the gravity steps.
+/// Returns an error if the first frame cannot be scheduled.
 fn start_animation(window: Window, app: Rc<RefCell<App>>) -> Result<(), JsValue> {
     let slot = Rc::new(RefCell::new(None::<Frame>));
     let next_frame = Rc::clone(&slot);
@@ -120,6 +132,7 @@ fn start_animation(window: Window, app: Rc<RefCell<App>>) -> Result<(), JsValue>
             .map_or(0.0, |previous| (now - previous) / 1000.0);
         {
             let mut app = app.borrow_mut();
+            // Limit catch-up if the tab was inactive and the next frame arrives late.
             app.update(elapsed.clamp(0.0, 0.25));
             app.draw();
         }
@@ -132,6 +145,7 @@ fn start_animation(window: Window, app: Rc<RefCell<App>>) -> Result<(), JsValue>
     Ok(())
 }
 
+/// Browser state: the board, drop timer, controls, drawing context and sound.
 struct App {
     context: CanvasRenderingContext2d,
     width: f64,
@@ -150,6 +164,8 @@ struct App {
 }
 
 impl App {
+    /// Uses the `canvas` size and its 2D `context` to set up a new game.
+    /// Looks up controls in `document` and returns an error if an element is missing.
     fn new(
         canvas: HtmlCanvasElement,
         context: CanvasRenderingContext2d,
@@ -175,7 +191,8 @@ impl App {
         })
     }
 
-    /// Applies a control from either the keyboard or its corresponding button.
+    /// Applies the provided `action` in place, with no return value.
+    /// Movement and drops are ignored while paused or after game over.
     fn act(&mut self, action: Action) {
         match action {
             Action::Restart => {
@@ -218,6 +235,8 @@ impl App {
         }
     }
 
+    /// Accumulates `elapsed` seconds and advances gravity for each full interval.
+    /// Mutates the board in place. Every ten cleared lines shorten the interval.
     fn update(&mut self, elapsed: f64) {
         if self.paused || self.board.game_over {
             return;
@@ -231,6 +250,7 @@ impl App {
         }
     }
 
+    /// Draws the settled blocks, ghost, and active piece without changing the board.
     fn draw(&self) {
         self.context.set_fill_style_str("#111927");
         self.context.fill_rect(0.0, 0.0, self.width, self.height);
@@ -283,6 +303,7 @@ impl App {
         }
     }
 
+    /// Draws one cell at `column` and `row`, using the color for `kind`.
     fn draw_block(&self, column: i32, row: i32, kind: PieceKind) {
         self.context.set_fill_style_str(piece_color(kind));
         self.context.fill_rect(
@@ -293,6 +314,7 @@ impl App {
         );
     }
 
+    /// Draws the `title` and control `hint` over the paused or finished game.
     fn overlay(&self, title: &str, hint: &str) {
         self.context.set_fill_style_str("rgba(10,18,31,0.86)");
         self.context
@@ -310,16 +332,19 @@ impl App {
     }
 }
 
+/// Returns an iterator over the blocks at or below the top edge of the board.
 fn visible_blocks(piece: Piece) -> impl Iterator<Item = (i32, i32)> {
     piece.blocks().into_iter().filter(|&(_, row)| row >= 0)
 }
 
+/// Writes `label` to the HTML `element` only when the text changes.
 fn write_label(element: &Element, label: &str) {
     if element.text_content().as_deref() != Some(label) {
         element.set_text_content(Some(label));
     }
 }
 
+/// Returns the fixed CSS color for the given shape.
 fn piece_color(kind: PieceKind) -> &'static str {
     match kind {
         PieceKind::I => "#6ee7f2",
